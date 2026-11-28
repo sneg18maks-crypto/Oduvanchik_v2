@@ -1,0 +1,93 @@
+name: Build apps
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Создать Android-проект и подложить исходники
+        run: |
+          flutter create --project-name oduvanchik --org ru.oduvanchik --platforms=android _shell
+          rm -rf _shell/lib _shell/test
+          cp -r lib _shell/lib
+          cp pubspec.yaml _shell/pubspec.yaml
+
+      - name: Разрешения и cleartext в манифесте
+        working-directory: _shell
+        run: |
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>\n    <application\n        android:usesCleartextTraffic="true"#' "$M"
+          sed -i 's/android:label="[^"]*"/android:label="Одуванчик"/' "$M"
+
+      - name: Сборка APK
+        working-directory: _shell
+        run: |
+          flutter pub get
+          flutter build apk --release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oduvanchik-android-apk
+          path: _shell/build/app/outputs/flutter-apk/app-release.apk
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Создать iOS-проект и подложить исходники
+        run: |
+          flutter create --project-name oduvanchik --org ru.oduvanchik --platforms=ios _shell
+          rm -rf _shell/lib _shell/test
+          cp -r lib _shell/lib
+          cp pubspec.yaml _shell/pubspec.yaml
+
+      - name: Разрешения и ATS в Info.plist
+        working-directory: _shell
+        run: |
+          P=ios/Runner/Info.plist
+          PB=/usr/libexec/PlistBuddy
+          $PB -c "Add :NSLocationWhenInUseUsageDescription string Показать ваше положение на карте поиска" "$P"
+          $PB -c "Add :NSLocalNetworkUsageDescription string Подключение к прокси в локальной сети" "$P"
+          $PB -c "Add :NSAppTransportSecurity dict" "$P"
+          $PB -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true" "$P"
+          $PB -c "Set :CFBundleDisplayName Одуванчик" "$P"
+
+      - name: Сборка iOS без подписи
+        working-directory: _shell
+        run: |
+          flutter pub get
+          flutter build ios --release --no-codesign
+
+      - name: Упаковать неподписанный IPA
+        working-directory: _shell
+        run: |
+          mkdir Payload
+          cp -r build/ios/iphoneos/Runner.app Payload/
+          zip -qr oduvanchik-unsigned.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oduvanchik-ios-unsigned-ipa
+          path: _shell/oduvanchik-unsigned.ipa
